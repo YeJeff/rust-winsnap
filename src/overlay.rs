@@ -215,7 +215,7 @@ unsafe extern "system" fn overlay_proc(
                     // 选区描边
                     let pen = CreatePen(PS_SOLID.into(), 1, COLORREF(0x0000FF00));
                     let op = SelectObject(hdc, pen.into());
-                    let ob = SelectObject(hdc, HGDIOBJ(GetStockObject(NULL_BRUSH).0)).into());
+                    let ob = SelectObject(hdc, HGDIOBJ(GetStockObject(NULL_BRUSH).0)).into();
                     let _ = Rectangle(hdc, rx, ry, rx + w, ry + h);
                     SelectObject(hdc, ob);
                     SelectObject(hdc, op);
