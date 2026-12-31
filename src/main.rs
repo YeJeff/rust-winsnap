@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+bg#![windows_subsystem = "windows"]
 // Winsnap — lightweight Windows screenshot tool (windows-sys 0.59, raw bindings).
 #![allow(non_snake_case)]
 
@@ -409,7 +409,7 @@ unsafe fn render_pin(doc: &PinDoc, dc: HDC) {
                 if len > 1.0 {
                     let ux = dx / len; let uy = dy / len;
                     let bl = (len * 0.25).max(8.0);
-                    let bx = *x2 - ux * bl; let by = *y2 - uy * bl;
+                    let bx = *x2 as f32 - ux * bl; let by = *y2 as f32 - uy * bl;
                     MoveToEx(dc, *x2, *y2, null_mut());
                     LineTo(dc, (bx - uy * bl * 0.6) as i32, (by + ux * bl * 0.6) as i32);
                     MoveToEx(dc, *x2, *y2, null_mut());
@@ -517,11 +517,6 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
-            if let Some(i) = idx {
-                if let Some(d) = PINS.with(|p| p.borrow().get(i).cloned_base()) {
-                    let _ = &d;
-                }
-            }
             PINS.with(|p| {
                 if let Some(i) = idx {
                     let d = &p.borrow()[i];
