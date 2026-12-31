@@ -18,6 +18,7 @@ use windows_sys::Win32::System::DataExchange::*;
 
 // ---------- windows-sys 不导出这些 C 宏 ----------
 const MK_LBUTTON: u32 = 0x0001;
+const CF_BITMAP: u32 = 2;
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | ((g as u32) << 8) | ((b as u32) << 16)
 }
