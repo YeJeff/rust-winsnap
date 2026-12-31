@@ -3,19 +3,29 @@
 #![allow(non_snake_case)]
 
 use std::cell::RefCell;
+use std::os::windows::ffi::OsStringExt;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
 
-use windows_sys::core::PCWSTR;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Memory::*;
+use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
-use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+// ---------- windows-sys does not export these C macros; define them ----------
+const MK_LBUTTON: u32 = 0x0001;
+const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    r as u32 | ((g as u32) << 8) | ((b as u32) << 16)
+}
+fn get_x_lparam(lp: LPARAM) -> i32 {
+    ((lp as usize & 0xffff) as u16) as i16 as i32
+}
+fn get_y_lparam(lp: LPARAM) -> i32 {
+    (((lp as usize >> 16) & 0xffff) as u16) as i16 as i32
+}
 
 // ---------- string helpers ----------
 fn encode_w(s: &str) -> Vec<u16> {
@@ -25,9 +35,9 @@ macro_rules! w {
     ($s:expr) => { encode_w($s).as_ptr() };
 }
 
-// ---------- global state (raw handles are not Send; wrap in a Mutex we only touch on one thread) ----------
+// ---------- global state (raw handles are not Send; store hinst as isize) ----------
 struct State {
-    hinst: HINSTANCE,
+    hinst: isize,
     hotkey_vk: u32,
     hotkey_mod: u32,
 }
@@ -60,8 +70,8 @@ struct Capture {
 unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_LBUTTONDOWN => {
-            let x = GET_X_LPARAM(lp);
-            let y = GET_Y_LPARAM(lp);
+            let x = get_x_lparam(lp);
+            let y = get_y_lparam(lp);
             OVERLAY.with(|o| {
                 let mut g = o.borrow_mut();
                 if let Some(ref mut ov) = *g {
@@ -76,8 +86,8 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_MOUSEMOVE => {
             let dragging = OVERLAY.with(|o| o.borrow().as_ref().map(|ov| ov.dragging).unwrap_or(false));
             if dragging && (wp as u32 & MK_LBUTTON) != 0 {
-                let x = GET_X_LPARAM(lp);
-                let y = GET_Y_LPARAM(lp);
+                let x = get_x_lparam(lp);
+                let y = get_y_lparam(lp);
                 OVERLAY.with(|o| {
                     if let Some(ref mut ov) = *o.borrow_mut() {
                         ov.cur = (x, y);
@@ -104,13 +114,13 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             });
             0
         }
-        WM_KEYDOWN if wp as u32 == VK_ESCAPE => {
+        WM_KEYDOWN if wp as u32 == VK_ESCAPE as u32 => {
             OVERLAY.with(|o| { *o.borrow_mut() = None; });
             DestroyWindow(hwnd);
             0
         }
         WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
             OVERLAY.with(|o| {
                 if let Some(ref ov) = *o.borrow() {
@@ -120,7 +130,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     let h = (ov.origin.1 - ov.cur.1).abs().max(1);
                     // dim background, bright selection
                     let mut rc = RECT { left: 0, top: 0, right: ov.cap.w, bottom: ov.cap.h };
-                    let brush = CreateSolidBrush(RGB(0, 0, 0));
+                    let brush = CreateSolidBrush(rgb(0, 0, 0));
                     FillRect(hdc, &rc, brush);
                     DeleteObject(brush);
                     let sel = RECT { left: x1, top: y1, right: x1 + w, bottom: y1 + h };
@@ -129,7 +139,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     BitBlt(hdc, sel.left, sel.top, w, h, src_dc, x1, y1, SRCCOPY);
                     SelectObject(src_dc, old);
                     DeleteDC(src_dc);
-                    let fr = CreateSolidBrush(RGB(30, 120, 255));
+                    let fr = CreateSolidBrush(rgb(30, 120, 255));
                     FrameRect(hdc, &sel, fr);
                     DeleteObject(fr);
                     let mut s = [0u16; 64];
@@ -138,7 +148,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     let len = wide.len().min(s.len());
                     s[..len].copy_from_slice(&wide[..len]);
                     SetBkMode(hdc, TRANSPARENT as i32);
-                    SetTextColor(hdc, RGB(255, 255, 255));
+                    SetTextColor(hdc, rgb(255, 255, 255));
                     TextOutW(hdc, x1 + 4, y1 + 4, s.as_ptr(), (len - 1) as i32);
                 }
             });
@@ -179,7 +189,7 @@ unsafe fn start_overlay() {
     DeleteDC(mem);
     ReleaseDC(null_mut(), screen);
 
-    let hinst = STATE.get().unwrap().lock().unwrap().hinst;
+    let hinst = STATE.get().unwrap().lock().unwrap().hinst as HINSTANCE;
     let cls = encode_w("WinsnapOverlay");
     let mut wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -222,7 +232,7 @@ unsafe fn start_overlay() {
 unsafe fn open_editor(_cap: Capture, _w: i32, _h: i32) {
     // Minimal editor: copy to clipboard immediately and pin a preview window.
     // (Full annotation toolbar lives here in the complete build.)
-    let hinst = STATE.get().unwrap().lock().unwrap().hinst;
+    let hinst = STATE.get().unwrap().lock().unwrap().hinst as HINSTANCE;
     let cls = encode_w("WinsnapPin");
     let mut wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -254,7 +264,7 @@ unsafe fn open_editor(_cap: Capture, _w: i32, _h: i32) {
 unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_RBUTTONUP => {
-            let mut pt = POINT { x: GET_X_LPARAM(lp), y: GET_Y_LPARAM(lp) };
+            let mut pt = POINT { x: get_x_lparam(lp), y: get_y_lparam(lp) };
             ClientToScreen(hwnd, &mut pt);
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, 1, w!("保存(&S)"));
@@ -286,12 +296,12 @@ unsafe fn save_dialog(hwnd: HWND) {
         hwndOwner: hwnd,
         hInstance: null_mut(),
         lpstrFilter: filter.as_ptr(),
-        lpstrCustomFilter: null(),
+        lpstrCustomFilter: null_mut(),
         nMaxCustFilter: 0,
         nFilterIndex: 1,
         lpstrFile: file.as_mut_ptr(),
         nMaxFile: 260,
-        lpstrFileTitle: null(),
+        lpstrFileTitle: null_mut(),
         nMaxFileTitle: 0,
         lpstrInitialDir: null(),
         lpstrTitle: w!("保存截图"),
@@ -301,7 +311,7 @@ unsafe fn save_dialog(hwnd: HWND) {
         lpstrDefExt: ext.as_ptr(),
         lCustData: 0,
         lpfnHook: None,
-        lpTemplateName: null(),
+        lpTemplateName: null_mut(),
         #[cfg(target_pointer_width = "64")]
         pvReserved: null_mut(),
         #[cfg(target_pointer_width = "64")]
@@ -351,7 +361,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             0
         }
         WM_DESTROY => {
-            let st = STATE.get().unwrap().lock().unwrap();
+            let _st = STATE.get().unwrap().lock().unwrap();
             UnregisterHotKey(hwnd, HOTKEY_ID);
             let mut nid = make_nid(hwnd);
             Shell_NotifyIconW(NIM_DELETE, &mut nid);
@@ -393,7 +403,7 @@ fn main() {
                 }
             }
         }
-        STATE.set(Mutex::new(State { hinst, hotkey_vk: vk, hotkey_mod: modu })).ok();
+        STATE.set(Mutex::new(State { hinst: hinst as isize, hotkey_vk: vk, hotkey_mod: modu })).ok();
 
         let cls = encode_w("WinsnapHost");
         let mut wc = WNDCLASSEXW {
@@ -416,7 +426,7 @@ fn main() {
         let mut nid = make_nid(hwnd);
         Shell_NotifyIconW(NIM_ADD, &mut nid);
 
-        let mut msg = MSG::default();
+        let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) != 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
