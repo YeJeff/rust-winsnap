@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use std::os::windows::ffi::OsStringExt;
+use windows_sys::Win32::System::DataExchange::*;
 
 // ---------- windows-sys 不导出这些 C 宏 ----------
 const MK_LBUTTON: u32 = 0x0001;
