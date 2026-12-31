@@ -1,4 +1,4 @@
-bg#![windows_subsystem = "windows"]
+#![windows_subsystem = "windows"]
 // Winsnap — lightweight Windows screenshot tool (windows-sys 0.59, raw bindings).
 #![allow(non_snake_case)]
 
