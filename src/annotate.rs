@@ -50,7 +50,7 @@ impl Annotation {
     pub unsafe fn draw(&self, hdc: HDC) {
         let pen = CreatePen(PS_SOLID.into(), self.width(), COLORREF(self.color().0));
         let old_pen = SelectObject(hdc, pen.into());
-        let old_brush = SelectObject(hdc, HGDIOBJ(GetStockObject(NULL_BRUSH).0)).into());
+        let old_brush = SelectObject(hdc, HGDIOBJ(GetStockObject(NULL_BRUSH).0)).into();
         SetBkMode(hdc, TRANSPARENT);
 
         match self {
@@ -171,6 +171,7 @@ pub enum Tool {
     Rect,
     Arrow,
     Text,
+}
 
 pub fn draw(hdc: HDC, ann: &Annotation, ox: i32, oy: i32) {
     let color = ann.color().0;
