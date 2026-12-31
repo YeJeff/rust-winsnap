@@ -1,3 +1,4 @@
+#![windows_subsystem = "windows"]
 // Winsnap — lightweight Windows screenshot tool.
 // Built on windows-sys (raw bindings): plain u32 constants + raw handles.
 #![allow(non_snake_case)]
@@ -126,25 +127,35 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 if let Some(ref ov) = *o.borrow() {
                     let x1 = ov.origin.0.min(ov.cur.0);
                     let y1 = ov.origin.1.min(ov.cur.1);
-                    let w = (ov.origin.0 - ov.cur.0).abs().max(1);
-                    let h = (ov.origin.1 - ov.cur.1).abs().max(1);
-                    // dim background, bright selection
-                    let mut rc = RECT { left: 0, top: 0, right: ov.cap.w, bottom: ov.cap.h };
-                    let brush = CreateSolidBrush(rgb(0, 0, 0));
-                    FillRect(hdc, &rc, brush);
-                    DeleteObject(brush);
-                    let sel = RECT { left: x1, top: y1, right: x1 + w, bottom: y1 + h };
+                    let x2 = ov.origin.0.max(ov.cur.0);
+                    let y2 = ov.origin.1.max(ov.cur.1);
+                    let w = (x2 - x1).max(1);
+                    let h = (y2 - y1).max(1);
+                    // 先把冻结的屏幕快照整幅贴满（选区内保持清晰）
                     let src_dc = CreateCompatibleDC(hdc);
                     let old = SelectObject(src_dc, ov.cap.hbmp as HGDIOBJ);
-                    BitBlt(hdc, sel.left, sel.top, w, h, src_dc, x1, y1, SRCCOPY);
-                    SelectObject(src_dc, old);
-                    DeleteDC(src_dc);
+                    BitBlt(hdc, 0, 0, ov.cap.w, ov.cap.h, src_dc, 0, 0, SRCCOPY);
+                    // 把选区外的四块填黑压暗
+                    let brush = CreateSolidBrush(rgb(0, 0, 0));
+                    let r_top = RECT { left: 0, top: 0, right: ov.cap.w, bottom: y1 };
+                    FillRect(hdc, &r_top, brush);
+                    let r_bot = RECT { left: 0, top: y2, right: ov.cap.w, bottom: ov.cap.h };
+                    FillRect(hdc, &r_bot, brush);
+                    let r_left = RECT { left: 0, top: y1, right: x1, bottom: y2 };
+                    FillRect(hdc, &r_left, brush);
+                    let r_right = RECT { left: x2, top: y1, right: ov.cap.w, bottom: y2 };
+                    FillRect(hdc, &r_right, brush);
+                    DeleteObject(brush);
+                    // 选区亮蓝边框
+                    let sel = RECT { left: x1, top: y1, right: x2, bottom: y2 };
                     let fr = CreateSolidBrush(rgb(30, 120, 255));
                     FrameRect(hdc, &sel, fr);
                     DeleteObject(fr);
-                    let mut s = [0u16; 64];
+                    SelectObject(src_dc, old);
+                    DeleteDC(src_dc);
                     let txt = format!("{} × {} px", w, h);
                     let wide: Vec<u16> = txt.encode_utf16().chain(Some(0)).collect();
+                    let mut s = [0u16; 64];
                     let len = wide.len().min(s.len());
                     s[..len].copy_from_slice(&wide[..len]);
                     SetBkMode(hdc, TRANSPARENT as i32);
@@ -206,15 +217,16 @@ unsafe fn start_overlay() {
         hIconSm: null_mut(),
     };
     RegisterClassExW(&mut wc);
+    // 注意：不能用 WS_EX_TRANSPARENT（鼠标会全部穿透，收不到拖动事件），
+    // 也不能用 WS_EX_LAYERED + LWA_ALPHA（整窗半透明会让画面发黑）。
     let hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+        WS_EX_TOPMOST,
         wc.lpszClassName,
         null(),
         WS_POPUP,
         sx, sy, screen_w, screen_h,
         null_mut(), null_mut(), hinst, null(),
     );
-    SetLayeredWindowAttributes(hwnd, 0, 200, LWA_ALPHA);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     OVERLAY.with(|o| {
