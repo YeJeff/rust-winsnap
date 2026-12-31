@@ -1,0 +1,48 @@
+[package]
+name = "winsnap"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.75"
+authors = ["Yuanbao"]
+description = "A tiny, low-memory Windows screenshot tool with region capture, pin, annotate and tray."
+license = "MIT"
+
+[[bin]]
+name = "winsnap"
+path = "src/main.rs"
+
+[dependencies]
+# 原生 Win32 绑定：只开启实际用到的模块，控制编译体积
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Memory",
+    "Win32_System_DataExchange",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_Storage_Xps",
+    "Win32_UI_Shell",
+    "Win32_UI_Controls",
+    "Win32_Graphics_Dwm",
+    "Win32_System_SystemServices",
+] }
+# 仅 PNG 编码，用于保存到本地
+image = { version = "0.25", default-features = false, features = ["png"] }
+# 剪贴板位图
+arboard = { version = "3.4", default-features = false, features = ["image"] }
+# 配置文件序列化
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "5"
+
+[profile.release]
+opt-level = "z"       # 体积优先
+lto = true            # 链接期优化
+codegen-units = 1
+panic = "abort"       # 去掉 unwind 表
+strip = true          # 剥离符号
